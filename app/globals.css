@@ -82,6 +82,13 @@ body {
   border: 1px solid var(--accent);
   font-weight: 600;
 }
+/* Needs its own hover: the .btn:hover rule above paints the background
+   --accent-dark, which is this button's text colour too, so the label would
+   disappear. A light tint keeps the outline style and stays readable. */
+.btn.secondary:hover:not(:disabled) {
+  background: #e6f4f1;
+  border-color: var(--accent-dark);
+}
 
 .form-error {
   background: #fdecea;
