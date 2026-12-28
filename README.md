@@ -5,7 +5,7 @@ skill task. A customer posts a home-service job (title, category, budget in
 AED, city); providers send quotes; every request shows how many quotes it
 has received. Sample data only.
 
-**Live link:** _to be added after deployment_
+**Live link:** _to be added after deployment (see "Deploy to Vercel" below)_
 **Screen recording:** _to be added_
 
 ## Stack
@@ -32,6 +32,7 @@ has received. Sample data only.
 
 ```
 app/                  Next.js frontend (page, layout, styles)
+app/api/              Route handlers — the API when deployed to Vercel
 lib/                  Shared types + typed API client (used by both sides)
 server/src/
   index.ts            API entry point (port 4000)
@@ -60,6 +61,12 @@ Design notes worth mentioning in an interview:
   for instant feedback, but the API re-validates with Zod and returns
   `{ error, fields }` so the UI can show errors next to each field.
 - **Money as whole AED integers** to avoid float rounding.
+- **Two entry points, one core.** Express runs the API locally; on Vercel
+  (which is serverless and has no always-on process) the same API is served
+  by Next.js route handlers in `app/api`. Both are thin: they share the exact
+  same Zod schemas and the same repository, so they cannot drift apart. This
+  is the repository interface paying off — the core never knew which HTTP
+  layer was calling it.
 
 ## API
 
@@ -103,6 +110,48 @@ npm start                # run the production build
 npm run db:generate      # regenerate migrations after schema changes
 npm run db:down          # stop PostgreSQL
 ```
+
+## Deploy to Vercel
+
+Vercel is serverless, so the Express server never runs there — the route
+handlers in `app/api` serve the API instead, and the frontend calls them on
+its own origin. Vercel does not host a database, so bring your own Postgres.
+
+**1. Create a hosted Postgres.** [Neon](https://neon.tech) has a free tier and
+a first-party Vercel integration; Supabase works too. Copy the **pooled**
+connection string (Neon's contains `-pooler`) and make sure it ends with
+`?sslmode=require`.
+
+**2. Create the tables**, by pointing the migration at that database:
+
+```bash
+DATABASE_URL="<your hosted connection string>" npm run db:migrate
+DATABASE_URL="<your hosted connection string>" npm run db:seed   # optional sample data
+```
+
+**3. Import the repo on Vercel** (New Project → import from GitHub). Keep the
+detected Next.js preset and the default build command.
+
+**4. Set one environment variable** in Project Settings → Environment Variables:
+
+| Variable              | Value                                            |
+| --------------------- | ------------------------------------------------ |
+| `DATABASE_URL`        | your pooled, SSL connection string                |
+
+Leave `NEXT_PUBLIC_API_URL` **unset** — unset means "same origin", which is
+what routes the frontend to `app/api`. Setting it to `localhost:4000` would
+break the deployed site.
+
+**5. Deploy.** Then check `https://<your-app>.vercel.app/api/requests` returns
+JSON, and add the URL to the **Live link** at the top of this README.
+
+Notes:
+
+- `API_PORT` and `docker-compose.yml` are local-only; Vercel ignores them.
+- The pool is capped at one connection per serverless instance
+  (`server/src/db/client.ts`), which is why the pooled endpoint matters.
+- `npm start` runs Express alongside Next.js and is for a normal server, not
+  for Vercel.
 
 ## Database schema
 

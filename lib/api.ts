@@ -3,7 +3,11 @@ import type { ApiError, CreateQuoteInput, CreateQuoteRequestInput, QuoteRequest 
 // Small typed client for the Express API. Errors are thrown as ApiError
 // objects so the UI can show per-field messages from the server.
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000";
+// Empty means "same origin", which is what the Vercel deployment uses: the
+// requests go to the Next.js route handlers in app/api. Set this to
+// http://localhost:4000 (as .env.example does) to talk to the Express server
+// instead while developing locally.
+const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "";
 
 async function handle<T>(res: Response): Promise<T> {
   const data = (await res.json().catch(() => ({}))) as T & ApiError;

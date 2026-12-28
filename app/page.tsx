@@ -21,7 +21,7 @@ export default function HomePage() {
     try {
       setRequests(await fetchRequests(category || undefined));
     } catch {
-      setLoadError("Could not load requests. Is the API running on port 4000?");
+      setLoadError("Could not load requests. Please refresh and try again.");
     } finally {
       setLoading(false);
     }

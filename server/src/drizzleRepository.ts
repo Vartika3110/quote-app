@@ -31,6 +31,11 @@ type Row = {
   quoteCount: number;
 };
 
+// Postgres raises "invalid input syntax for type uuid" on a malformed id,
+// which would surface as a 500 on a public endpoint. A bad id is simply
+// not found, so check the shape before querying.
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 function toApi(row: Row): QuoteRequest {
   return { ...row, createdAt: new Date(row.createdAt).toISOString() };
 }
@@ -68,6 +73,8 @@ export class DrizzleRepository implements RequestRepository {
   }
 
   async addQuote(requestId: string, input: CreateQuoteInput): Promise<QuoteRequest | null> {
+    if (!UUID_RE.test(requestId)) return null;
+
     const [exists] = await db
       .select({ id: quoteRequests.id })
       .from(quoteRequests)
