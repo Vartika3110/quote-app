@@ -1,19 +1,34 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { addQuote, createRequest, fetchRequests } from "../lib/api";
 import { CATEGORIES, CITIES, type ApiError, type QuoteRequest } from "../lib/types";
 
-// One page, two jobs:
-//  1. Post a quote request (form with clear per-field errors).
-//  2. Browse requests, filter by category, see quote counts,
-//     and (as a provider) submit a quote to bump the count.
+// Two audiences, two views, one page:
+//  1. "Browse requests" — filter by category, see quote counts, and (as a
+//     provider) send a quote.
+//  2. "Post a request"  — the customer-side form.
+// They are separate tabs so neither audience has to scroll past the other's
+// UI. Posting switches back to Browse and clears the filter, so the customer
+// sees their new request land at the top of the list instead of submitting
+// into a void.
+
+type View = "browse" | "post";
+
+const VIEWS: { id: View; label: string }[] = [
+  { id: "browse", label: "Browse requests" },
+  { id: "post", label: "Post a request" },
+];
 
 export default function HomePage() {
+  const [view, setView] = useState<View>("browse");
   const [requests, setRequests] = useState<QuoteRequest[]>([]);
   const [filter, setFilter] = useState<string>("");
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string>("");
+  const [notice, setNotice] = useState<string>("");
+  // Bumped to force a reload even when the filter value has not changed.
+  const [reloadToken, setReloadToken] = useState(0);
 
   const load = useCallback(async (category: string) => {
     setLoading(true);
@@ -29,7 +44,21 @@ export default function HomePage() {
 
   useEffect(() => {
     void load(filter);
-  }, [filter, load]);
+  }, [filter, load, reloadToken]);
+
+  function changeView(next: View) {
+    setView(next);
+    setNotice("");
+  }
+
+  // The confirmation lives here rather than in the form: the form unmounts as
+  // soon as we switch to Browse, so a message inside it would never be read.
+  function handleCreated(created: QuoteRequest) {
+    setNotice(`"${created.title}" is posted — providers can now send quotes.`);
+    setFilter("");
+    setReloadToken((n) => n + 1);
+    setView("browse");
+  }
 
   return (
     <main className="page">
@@ -38,10 +67,25 @@ export default function HomePage() {
         <p>Tell us the job, your budget and your city — providers send quotes.</p>
       </header>
 
-      <div className="layout">
-        <RequestForm onCreated={() => void load(filter)} />
+      <ViewTabs view={view} onChange={changeView} />
 
-        <section aria-label="Quote requests">
+      {view === "post" ? (
+        <section
+          id="panel-post"
+          role="tabpanel"
+          aria-labelledby="tab-post"
+          className="panel panel-narrow"
+        >
+          <RequestForm onCreated={handleCreated} />
+        </section>
+      ) : (
+        <section id="panel-browse" role="tabpanel" aria-labelledby="tab-browse" className="panel">
+          {notice && (
+            <p className="success" role="status">
+              {notice}
+            </p>
+          )}
+
           <div className="filters" role="group" aria-label="Filter by category">
             <button className="chip" aria-pressed={filter === ""} onClick={() => setFilter("")}>
               All
@@ -74,12 +118,67 @@ export default function HomePage() {
             </div>
           )}
         </section>
-      </div>
+      )}
     </main>
   );
 }
 
-function RequestForm({ onCreated }: { onCreated: () => void }) {
+// A real tablist: arrow/Home/End move between tabs and only the selected tab
+// is in the tab order, which is what screen readers and keyboard users expect.
+function ViewTabs({ view, onChange }: { view: View; onChange: (v: View) => void }) {
+  const refs = useRef<Record<string, HTMLButtonElement | null>>({});
+
+  function select(next: View) {
+    onChange(next);
+    refs.current[next]?.focus();
+  }
+
+  function move(delta: number) {
+    const i = VIEWS.findIndex((v) => v.id === view);
+    select(VIEWS[(i + delta + VIEWS.length) % VIEWS.length].id);
+  }
+
+  function onKeyDown(ev: React.KeyboardEvent<HTMLDivElement>) {
+    if (ev.key === "ArrowRight" || ev.key === "ArrowDown") {
+      ev.preventDefault();
+      move(1);
+    } else if (ev.key === "ArrowLeft" || ev.key === "ArrowUp") {
+      ev.preventDefault();
+      move(-1);
+    } else if (ev.key === "Home") {
+      ev.preventDefault();
+      select(VIEWS[0].id);
+    } else if (ev.key === "End") {
+      ev.preventDefault();
+      select(VIEWS[VIEWS.length - 1].id);
+    }
+  }
+
+  return (
+    <div className="tabs" role="tablist" aria-label="Choose what you want to do" onKeyDown={onKeyDown}>
+      {VIEWS.map((v) => (
+        <button
+          key={v.id}
+          id={`tab-${v.id}`}
+          ref={(el) => {
+            refs.current[v.id] = el;
+          }}
+          role="tab"
+          type="button"
+          className="tab"
+          aria-selected={view === v.id}
+          aria-controls={`panel-${v.id}`}
+          tabIndex={view === v.id ? 0 : -1}
+          onClick={() => onChange(v.id)}
+        >
+          {v.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function RequestForm({ onCreated }: { onCreated: (created: QuoteRequest) => void }) {
   const [title, setTitle] = useState("");
   const [category, setCategory] = useState("");
   const [budget, setBudget] = useState("");
@@ -87,7 +186,6 @@ function RequestForm({ onCreated }: { onCreated: () => void }) {
   const [description, setDescription] = useState("");
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [formError, setFormError] = useState("");
-  const [success, setSuccess] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
   // Client-side checks mirror the server rules for instant feedback.
@@ -105,7 +203,6 @@ function RequestForm({ onCreated }: { onCreated: () => void }) {
 
   async function onSubmit(ev: React.FormEvent) {
     ev.preventDefault();
-    setSuccess("");
     setFormError("");
     const clientErrors = validate();
     setErrors(clientErrors);
@@ -113,7 +210,7 @@ function RequestForm({ onCreated }: { onCreated: () => void }) {
 
     setSubmitting(true);
     try {
-      await createRequest({
+      const created = await createRequest({
         title: title.trim(),
         category,
         budgetAed: Number(budget),
@@ -125,8 +222,8 @@ function RequestForm({ onCreated }: { onCreated: () => void }) {
       setBudget("");
       setCity("");
       setDescription("");
-      setSuccess("Request posted — providers can now send quotes.");
-      onCreated();
+      setErrors({});
+      onCreated(created);
     } catch (err) {
       const apiErr = err as ApiError;
       if (apiErr.fields) setErrors(apiErr.fields);
@@ -140,7 +237,6 @@ function RequestForm({ onCreated }: { onCreated: () => void }) {
     <form className="card" onSubmit={onSubmit} noValidate>
       <h2>Post a request</h2>
       {formError && <p className="form-error">{formError}</p>}
-      {success && <p className="success">{success}</p>}
 
       <div className="field">
         <label htmlFor="title">Title</label>
